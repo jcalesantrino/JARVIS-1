@@ -12,7 +12,7 @@ def test_publish_delivers_to_subscriber() -> None:
             received.append(event)
 
         bus.subscribe("ping", handler)
-        event = Event(name="ping", payload={"ok": True})
+        event = Event(topic="ping", payload={"ok": True})
         await bus.publish(event)
 
         assert received == [event]
@@ -29,7 +29,7 @@ def test_publish_ignores_unrelated_topics() -> None:
             received.append(event)
 
         bus.subscribe("ping", handler)
-        await bus.publish(Event(name="pong", payload={}))
+        await bus.publish(Event(topic="pong", payload={}))
 
         assert received == []
 
