@@ -1,3 +1,49 @@
 from .bus import Event, EventBus, Handler
+from .calendar import (
+    Appointment,
+    CalendarProvider,
+    CalendarService,
+    InMemoryCalendarProvider,
+)
+from .calendar_providers import (
+    AccessTokenProvider,
+    CalendarApiError,
+    FileOAuthTokenStore,
+    FormHttpTransport,
+    GoogleCalendarProvider,
+    JsonHttpTransport,
+    MultiCalendarProvider,
+    OAuthConfig,
+    OAuthError,
+    OAuthTokenProvider,
+    OAuthTokenStore,
+    OutlookCalendarProvider,
+    UrlLibFormHttpTransport,
+    google_oauth_config,
+    microsoft_oauth_config,
+)
 
-__all__ = ["Event", "EventBus", "Handler"]
+__all__ = [
+    "AccessTokenProvider",
+    "Appointment",
+    "CalendarApiError",
+    "CalendarProvider",
+    "CalendarService",
+    "Event",
+    "EventBus",
+    "FileOAuthTokenStore",
+    "FormHttpTransport",
+    "GoogleCalendarProvider",
+    "Handler",
+    "InMemoryCalendarProvider",
+    "JsonHttpTransport",
+    "MultiCalendarProvider",
+    "OAuthConfig",
+    "OAuthError",
+    "OAuthTokenProvider",
+    "OAuthTokenStore",
+    "OutlookCalendarProvider",
+    "UrlLibFormHttpTransport",
+    "google_oauth_config",
+    "microsoft_oauth_config",
+]
