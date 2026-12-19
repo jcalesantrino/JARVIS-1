@@ -135,3 +135,8 @@ the repository. Each configured Google account gets a separate token file;
 its email is used as a sign-in hint and verified before the token is saved.
 Calendar reads combine both accounts. New appointments default to `personal`;
 set `calendar_id="secondary:primary"` to create one on the secondary account.
+After installing JARVIS with `pip install -e .`, run
+`jarvis-calendar-connect` to sign in and verify both Google accounts. It reads
+the client ID and account emails from the process environment or local `.env`;
+the client secret is optional. The `.env` file is parsed as plain key/value
+data and is never executed as shell code.

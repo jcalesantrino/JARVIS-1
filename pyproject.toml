@@ -9,5 +9,8 @@ description = "Event-driven personal assistant core"
 requires-python = ">=3.11"
 dependencies = []
 
+[project.scripts]
+jarvis-calendar-connect = "jarvis.calendar_cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
