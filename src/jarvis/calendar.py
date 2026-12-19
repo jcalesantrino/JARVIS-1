@@ -7,6 +7,7 @@ from typing import Protocol
 from .bus import Event, EventBus
 
 MAX_REMINDER_MINUTES = 24 * 60
+DEFAULT_REMINDER_MINUTES = 15
 
 
 @dataclass(frozen=True)
@@ -18,7 +19,7 @@ class Appointment:
     calendar_id: str = "primary"
     location: str = ""
     notes: str = ""
-    reminder_minutes: tuple[int, ...] = (15,)
+    reminder_minutes: tuple[int, ...] = (DEFAULT_REMINDER_MINUTES,)
 
     def __post_init__(self) -> None:
         if not self.title.strip():

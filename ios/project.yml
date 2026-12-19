@@ -1,0 +1,20 @@
+name: JARVISLocationTracker
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  JARVISLocationTracker:
+    type: application
+    platform: iOS
+    sources:
+      - path: JARVISLocationTracker
+        excludes:
+          - Info.plist
+          - README.md
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jcalesantrino.jarvis-location-tracker
+        SWIFT_VERSION: "5.0"
+        INFOPLIST_FILE: JARVISLocationTracker/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        TARGETED_DEVICE_FAMILY: "1"

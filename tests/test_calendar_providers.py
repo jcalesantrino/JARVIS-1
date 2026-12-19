@@ -70,6 +70,56 @@ def test_google_calendar_provider_lists_across_pages() -> None:
     asyncio.run(run())
 
 
+def test_google_calendar_uses_jarvis_default_when_event_inherits_reminders() -> None:
+    async def run() -> None:
+        start = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
+        event = {
+            "id": "gemini-event",
+            "summary": "Call the dentist",
+            "start": {"dateTime": "2026-12-20T09:00:00Z"},
+            "end": {"dateTime": "2026-12-20T10:00:00Z"},
+            "reminders": {"useDefault": True},
+        }
+        provider = GoogleCalendarProvider(
+            FakeTokenProvider(),
+            transport=FakeTransport({"items": [event]}),
+        )
+
+        appointments = await provider.list_appointments(
+            start - timedelta(hours=1),
+            start + timedelta(hours=1),
+        )
+
+        assert appointments[0].reminder_minutes == (15,)
+
+    asyncio.run(run())
+
+
+def test_google_calendar_respects_explicitly_disabled_reminders() -> None:
+    async def run() -> None:
+        start = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
+        event = {
+            "id": "no-reminder-event",
+            "summary": "Focus time",
+            "start": {"dateTime": "2026-12-20T09:00:00Z"},
+            "end": {"dateTime": "2026-12-20T10:00:00Z"},
+            "reminders": {"useDefault": False, "overrides": []},
+        }
+        provider = GoogleCalendarProvider(
+            FakeTokenProvider(),
+            transport=FakeTransport({"items": [event]}),
+        )
+
+        appointments = await provider.list_appointments(
+            start - timedelta(hours=1),
+            start + timedelta(hours=1),
+        )
+
+        assert appointments[0].reminder_minutes == ()
+
+    asyncio.run(run())
+
+
 def test_google_calendar_provider_creates_event_payload() -> None:
     async def run() -> None:
         start = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)

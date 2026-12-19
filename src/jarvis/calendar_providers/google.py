@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
-from ..calendar import Appointment
+from ..calendar import Appointment, DEFAULT_REMINDER_MINUTES
 from ._http import (
     AccessTokenProvider,
     JsonHttpTransport,
@@ -136,6 +136,11 @@ def _appointment_from_google(
         for item in overrides
         if isinstance(item, dict) and "minutes" in item
     )
+    if not reminder_minutes and (
+        not isinstance(reminders, dict)
+        or reminders.get("useDefault", True) is not False
+    ):
+        reminder_minutes = (DEFAULT_REMINDER_MINUTES,)
     return Appointment(
         id=str(event["id"]),
         title=str(event.get("summary") or "Untitled appointment"),

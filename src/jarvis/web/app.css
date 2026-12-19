@@ -1,0 +1,145 @@
+:root {
+  color-scheme: dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #101820;
+  color: #f4f7f9;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: max(24px, env(safe-area-inset-top)) 18px
+    max(32px, env(safe-area-inset-bottom));
+}
+
+main {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0 28px;
+}
+
+header img {
+  border-radius: 14px;
+}
+
+.eyebrow {
+  margin: 0 0 3px;
+  color: #67d7c0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+h1,
+h2,
+p {
+  margin-top: 0;
+}
+
+h1 {
+  margin-bottom: 0;
+  font-size: 1.55rem;
+}
+
+h2 {
+  margin-bottom: 14px;
+  font-size: 1.12rem;
+}
+
+.card {
+  margin-bottom: 16px;
+  padding: 22px;
+  border: 1px solid #34434c;
+  border-radius: 18px;
+  background: #18242c;
+}
+
+.notice {
+  padding: 12px;
+  border-left: 3px solid #f0bc65;
+  border-radius: 4px;
+  background: #242d32;
+  color: #e7e9e9;
+  line-height: 1.5;
+}
+
+label {
+  display: block;
+  margin: 18px 0 8px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+input {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px;
+  border: 1px solid #52636d;
+  border-radius: 10px;
+  background: #101820;
+  color: #fff;
+  font-size: 1rem;
+}
+
+input:focus,
+button:focus-visible {
+  outline: 3px solid #67d7c0;
+  outline-offset: 2px;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+button {
+  min-height: 48px;
+  flex: 1;
+  border: 0;
+  border-radius: 10px;
+  background: #67d7c0;
+  color: #10201f;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+button.secondary {
+  border: 1px solid #52636d;
+  background: transparent;
+  color: #f4f7f9;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+#status {
+  min-height: 1.5em;
+  margin: 18px 0 6px;
+  line-height: 1.45;
+}
+
+.muted {
+  margin-bottom: 0;
+  color: #b7c1c6;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.setup ol {
+  padding-left: 22px;
+  line-height: 1.65;
+}

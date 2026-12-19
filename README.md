@@ -140,3 +140,131 @@ After installing JARVIS with `pip install -e .`, run
 the client ID and account emails from the process environment or local `.env`;
 the client secret is optional. The `.env` file is parsed as plain key/value
 data and is never executed as shell code.
+
+## ntfy calendar reminders
+
+Set `NTFY_TOPIC` to a topic you control (and optionally `NTFY_SERVER_URL` and
+`NTFY_TOKEN`) in your environment or `.env` file. Then subscribe your phone to
+the same topic using the [ntfy app](https://ntfy.sh/docs/subscribe/phone/).
+On public ntfy servers, anyone who knows the topic can read or publish to it.
+Use a hard-to-guess topic, enable authentication where available, and avoid
+putting sensitive appointment details in notification titles.
+
+```python
+import os
+
+from jarvis import EventBus, NtfyNotifier, attach_calendar_reminders
+
+bus = EventBus()
+notifier = NtfyNotifier(
+    os.environ["NTFY_TOPIC"],
+    server_url=os.environ.get("NTFY_SERVER_URL", "https://ntfy.sh"),
+    token=os.environ.get("NTFY_TOKEN") or None,
+    priority=os.environ.get("NTFY_PRIORITY", "default"),
+)
+attach_calendar_reminders(bus, notifier)
+```
+
+Whenever `CalendarService.publish_due_reminders()` publishes
+`calendar.reminder.due`, JARVIS sends a push notification to that topic.
+
+To keep calendar reminders running automatically, connect both Google
+accounts once with `jarvis-calendar-connect`, set `NTFY_TOPIC` and the Google
+OAuth values from `.env.example`, then install and start the worker:
+
+```bash
+pip install -e .
+jarvis-reminders
+```
+
+The worker checks every `JARVIS_REMINDER_POLL_SECONDS` (300 seconds by default)
+and saves its cursor and delivered reminder IDs in
+`JARVIS_REMINDER_STATE_PATH`, and retries failed checks on the next poll. It
+catches up for at most 24 hours after downtime and retains sent IDs across
+restarts. Keep only one reminder worker running for this state database.
+For Google Calendar events created by Gemini, explicit event reminder
+overrides are honored; events that inherit the calendar's default reminder
+use JARVIS's 15-minute default. Events with reminders explicitly disabled do
+not send ntfy notifications.
+
+## iPhone location tracking
+
+The location receiver stores only the latest phone location, protected by
+`LOCATION_WEBHOOK_TOKEN`; older delayed updates cannot replace a newer fix.
+The iPhone client is in `ios/JARVISLocationTracker/`. Create a SwiftUI app in
+Xcode using those source and `Info.plist` files, then enable the Location
+updates background capability. The app keeps tracking off until you enable it
+and grant Always location access; its token is saved in the iOS Keychain.
+
+To run the receiver locally:
+
+```bash
+jarvis-location-server
+```
+
+Set `LOCATION_WEBHOOK_TOKEN` to a random secret of at least 32 characters and
+set `LOCATION_STATE_PATH` to a persistent file. For a hosted receiver, set
+`LOCATION_WEBHOOK_HOST=0.0.0.0`, attach a persistent volume for the state
+file, and use the platform's HTTPS URL in the iPhone app. The server refuses a
+non-local bind unless TLS is configured with `LOCATION_TLS_CERTFILE` and
+`LOCATION_TLS_KEYFILE`, or `LOCATION_TRUSTED_PROXY_TLS=true` explicitly
+acknowledges a trusted TLS-terminating proxy. Use proxy mode only when the
+provider keeps the backend port private and forces all public traffic through
+HTTPS; otherwise configure TLS directly on the receiver. Keep the token
+private. The app targets one update per five minutes while enabled, but iOS
+may delay background location updates; exact timing is not guaranteed. The
+location receiver is a separate process from `jarvis-reminders`.
+On iPhone, the companion also reads upcoming calendar events locally, uses
+Apple MapKit to estimate the drive, and sends a one-time ntfy departure alert
+with a Waze navigation link. The ETA may differ from Waze's own route estimate.
+This initial drive-alert flow supports calendar events with locations; JARVIS
+does not yet have a task model with destinations.
+
+### iPhone web app
+
+The location server also serves a home-screen web app at its root URL. Open the
+server's HTTPS address in iPhone Safari, tap **Share → Add to Home Screen**,
+then open JARVIS and enter the private location token to start tracking. The
+page sends location updates about every five minutes while it remains open and
+active; iOS may pause it when you switch apps or lock the screen. The token is
+kept in the page only. This browser version does not read the iPhone calendar
+or calculate drive ETAs.
+
+To start it automatically on Linux with systemd, create
+`~/.config/systemd/user/jarvis-reminders.service`:
+
+```ini
+[Unit]
+Description=JARVIS calendar reminders
+
+[Service]
+Type=simple
+WorkingDirectory=%h/JARVIS-1
+ExecStart=%h/JARVIS-1/.venv/bin/jarvis-reminders
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+```
+
+Then enable it with:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now jarvis-reminders
+```
+
+Adjust the project paths if JARVIS is installed elsewhere. Check worker logs
+with `journalctl --user -u jarvis-reminders`.
+
+The worker is not tied to systemd: a hosted worker service can run the
+`jarvis-reminders` command after installing the project. For Railway, configure
+the Google OAuth and ntfy values as service variables, attach a persistent
+volume (for example at `/data`), and set
+`JARVIS_REMINDER_STATE_PATH=/data/reminders.sqlite3` and
+`JARVIS_OAUTH_TOKEN_DIR=/data/oauth`. Run one worker replica so its SQLite
+state is not concurrently accessed by multiple schedulers. Without a persistent
+volume, both reminder deduplication state and OAuth tokens are lost on
+redeploy; a future multi-replica deployment should move this state to a shared
+database.

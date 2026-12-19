@@ -11,6 +11,11 @@ dependencies = []
 
 [project.scripts]
 jarvis-calendar-connect = "jarvis.calendar_cli:main"
+jarvis-reminders = "jarvis.reminders_cli:main"
+jarvis-location-server = "jarvis.location_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"jarvis.web" = ["*.html", "*.css", "*.js", "*.webmanifest", "*.svg"]
