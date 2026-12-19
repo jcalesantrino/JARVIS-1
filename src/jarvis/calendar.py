@@ -131,7 +131,9 @@ class CalendarService:
         )
         return saved
 
-    async def delete(self, appointment_id: str) -> None:
+    async def delete(self, appointment_id: str, *, confirmed: bool) -> None:
+        if confirmed is not True:
+            raise PermissionError("Appointment deletion requires explicit confirmation")
         await self.provider.delete_appointment(appointment_id)
         await self.event_bus.publish(
             Event(

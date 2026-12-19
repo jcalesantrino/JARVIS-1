@@ -197,7 +197,16 @@ def test_calendar_service_updates_and_deletes_appointment() -> None:
         assert await service.update(updated) == updated
         assert await service.list(start, start + timedelta(hours=2)) == [updated]
 
-        await service.delete(updated.id)
+        try:
+            await service.delete(updated.id, confirmed=False)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Expected unconfirmed deletion to be rejected")
+
+        assert await service.list(start, start + timedelta(hours=2)) == [updated]
+
+        await service.delete(updated.id, confirmed=True)
 
         assert await service.list(start, start + timedelta(hours=2)) == []
 

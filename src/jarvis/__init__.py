@@ -8,9 +8,18 @@ from .calendar import (
 from .calendar_providers import (
     AccessTokenProvider,
     CalendarApiError,
+    FileOAuthTokenStore,
+    FormHttpTransport,
     GoogleCalendarProvider,
     JsonHttpTransport,
+    OAuthConfig,
+    OAuthError,
+    OAuthTokenProvider,
+    OAuthTokenStore,
     OutlookCalendarProvider,
+    UrlLibFormHttpTransport,
+    google_oauth_config,
+    microsoft_oauth_config,
 )
 
 __all__ = [
@@ -21,9 +30,18 @@ __all__ = [
     "CalendarService",
     "Event",
     "EventBus",
+    "FileOAuthTokenStore",
+    "FormHttpTransport",
     "GoogleCalendarProvider",
     "Handler",
     "InMemoryCalendarProvider",
     "JsonHttpTransport",
+    "OAuthConfig",
+    "OAuthError",
+    "OAuthTokenProvider",
+    "OAuthTokenStore",
     "OutlookCalendarProvider",
+    "UrlLibFormHttpTransport",
+    "google_oauth_config",
+    "microsoft_oauth_config",
 ]

@@ -12,6 +12,7 @@ src/
     calendar.py
     calendar_providers/
       google.py
+      oauth.py
       outlook.py
 pyproject.toml
 .env.example
@@ -81,4 +82,41 @@ asyncio.run(main())
 `calendar.conflict`, and `calendar.reminder.due` events. Google Calendar and
 Outlook adapters are available as `GoogleCalendarProvider` and
 `OutlookCalendarProvider`. Both accept an `AccessTokenProvider`; OAuth setup and
-account consent are separate and have not been configured yet.
+account consent use `OAuthTokenProvider` with `google_oauth_config` or
+`microsoft_oauth_config`. The first token request opens a browser for sign-in;
+refresh tokens are saved in owner-only files under `~/.config/jarvis/oauth/`.
+Google requests access to events on calendars you own; Microsoft requests
+calendar read/write access. Deleting through `CalendarService` requires
+`confirmed=True`.
+
+Create a Google Desktop OAuth client and a Microsoft public-client app
+registration, then set the matching client IDs from `.env.example` in the
+process environment. Pass the configured token provider to the calendar
+adapter:
+
+```python
+import os
+
+from jarvis import (
+    GoogleCalendarProvider,
+    OAuthTokenProvider,
+    google_oauth_config,
+)
+
+google_tokens = OAuthTokenProvider(
+    google_oauth_config(
+        os.environ["GOOGLE_OAUTH_CLIENT_ID"],
+        os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET") or None,
+    )
+)
+google_calendar = GoogleCalendarProvider(
+    google_tokens,
+    calendar_id=os.environ.get("GOOGLE_CALENDAR_ID", "primary"),
+)
+```
+
+For Outlook, use `OAuthTokenProvider(microsoft_oauth_config(client_id, tenant))`
+with `OutlookCalendarProvider`. The Google client secret may be required by the
+OAuth client configuration. Refresh tokens are stored in plaintext with
+owner-only file permissions; no OAuth credentials or account tokens belong in
+the repository.
