@@ -392,6 +392,7 @@ def google_oauth_config(
 ) -> OAuthConfig:
     if expected_email is not None and not expected_email.strip():
         raise ValueError("Expected Google account email cannot be empty")
+    key = "google"
     scopes = ["https://www.googleapis.com/auth/calendar.events.owned"]
     authorization_parameters = [
         ("access_type", "offline"),
@@ -399,11 +400,15 @@ def google_oauth_config(
     ]
     userinfo_endpoint = None
     if expected_email:
+        account_hash = hashlib.sha256(
+            expected_email.casefold().encode("utf-8")
+        ).hexdigest()[:20]
+        key = f"google-{account_hash}"
         scopes.extend(("openid", "email"))
         authorization_parameters.append(("login_hint", expected_email))
         userinfo_endpoint = "https://openidconnect.googleapis.com/v1/userinfo"
     return OAuthConfig(
-        key="google",
+        key=key,
         client_id=client_id,
         client_secret=client_secret,
         authorization_endpoint="https://accounts.google.com/o/oauth2/v2/auth",

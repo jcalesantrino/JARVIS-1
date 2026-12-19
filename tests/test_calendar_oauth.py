@@ -224,3 +224,18 @@ def test_microsoft_oauth_requests_calendar_read_write_scope() -> None:
     assert config.authorization_endpoint.startswith(
         "https://login.microsoftonline.com/common/"
     )
+
+
+def test_google_oauth_tokens_are_separate_per_account() -> None:
+    primary = google_oauth_config(
+        "client-id",
+        expected_email="personal@example.com",
+    )
+    secondary = google_oauth_config(
+        "client-id",
+        expected_email="work@example.com",
+    )
+
+    assert primary.key != secondary.key
+    assert "personal@example.com" not in primary.key
+    assert "work@example.com" not in secondary.key

@@ -99,20 +99,31 @@ import os
 
 from jarvis import (
     GoogleCalendarProvider,
+    MultiCalendarProvider,
     OAuthTokenProvider,
     google_oauth_config,
 )
 
-google_tokens = OAuthTokenProvider(
+primary_tokens = OAuthTokenProvider(
     google_oauth_config(
         os.environ["GOOGLE_OAUTH_CLIENT_ID"],
         os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET") or None,
-        expected_email=os.environ["GOOGLE_ACCOUNT_EMAIL"],
+        expected_email=os.environ["GOOGLE_PRIMARY_ACCOUNT_EMAIL"],
     )
 )
-google_calendar = GoogleCalendarProvider(
-    google_tokens,
-    calendar_id=os.environ.get("GOOGLE_CALENDAR_ID", "primary"),
+secondary_tokens = OAuthTokenProvider(
+    google_oauth_config(
+        os.environ["GOOGLE_OAUTH_CLIENT_ID"],
+        os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET") or None,
+        expected_email=os.environ["GOOGLE_SECONDARY_ACCOUNT_EMAIL"],
+    )
+)
+google_calendar = MultiCalendarProvider(
+    {
+        "personal": GoogleCalendarProvider(primary_tokens),
+        "secondary": GoogleCalendarProvider(secondary_tokens),
+    },
+    default_account="personal",
 )
 ```
 
@@ -120,5 +131,7 @@ For Outlook, use `OAuthTokenProvider(microsoft_oauth_config(client_id, tenant))`
 with `OutlookCalendarProvider`. The Google client secret may be required by the
 OAuth client configuration. Refresh tokens are stored in plaintext with
 owner-only file permissions; no OAuth credentials or account tokens belong in
-the repository. Setting `GOOGLE_ACCOUNT_EMAIL` adds a Google sign-in hint and
-verifies the authorized account before saving its token.
+the repository. Each configured Google account gets a separate token file;
+its email is used as a sign-in hint and verified before the token is saved.
+Calendar reads combine both accounts. New appointments default to `personal`;
+set `calendar_id="secondary:primary"` to create one on the secondary account.

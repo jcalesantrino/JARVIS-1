@@ -1,5 +1,6 @@
 from ._http import AccessTokenProvider, CalendarApiError, JsonHttpTransport
 from .google import GoogleCalendarProvider
+from .multi import MultiCalendarProvider
 from .oauth import (
     FileOAuthTokenStore,
     FormHttpTransport,
@@ -20,6 +21,7 @@ __all__ = [
     "FormHttpTransport",
     "GoogleCalendarProvider",
     "JsonHttpTransport",
+    "MultiCalendarProvider",
     "OAuthConfig",
     "OAuthError",
     "OAuthTokenProvider",
