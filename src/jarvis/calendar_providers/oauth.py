@@ -21,6 +21,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
+from ._http import JsonHttpTransport, UrlLibJsonTransport
+
 
 class OAuthError(RuntimeError):
     pass
@@ -45,6 +47,8 @@ class OAuthConfig:
     scopes: tuple[str, ...]
     client_secret: str | None = None
     authorization_parameters: tuple[tuple[str, str], ...] = ()
+    expected_email: str | None = None
+    userinfo_endpoint: str | None = None
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", self.key):
@@ -55,6 +59,14 @@ class OAuthConfig:
             parts = urlsplit(endpoint)
             if parts.scheme != "https" or not parts.netloc:
                 raise ValueError("OAuth endpoints must use HTTPS")
+        if self.userinfo_endpoint:
+            parts = urlsplit(self.userinfo_endpoint)
+            if parts.scheme != "https" or not parts.netloc:
+                raise ValueError("OAuth user-info endpoint must use HTTPS")
+        if bool(self.expected_email) != bool(self.userinfo_endpoint):
+            raise ValueError(
+                "Expected account email requires a user-info endpoint"
+            )
         if not self.scopes:
             raise ValueError("At least one OAuth scope is required")
         reserved_parameters = {
@@ -171,12 +183,14 @@ class OAuthTokenProvider:
         *,
         store: OAuthTokenStore | None = None,
         transport: FormHttpTransport | None = None,
+        identity_transport: JsonHttpTransport | None = None,
         open_authorization_url: Callable[[str], bool] | None = None,
         authorization_timeout: float = 300,
     ) -> None:
         self.config = config
         self.store = store or FileOAuthTokenStore()
         self.transport = transport or UrlLibFormHttpTransport()
+        self.identity_transport = identity_transport or UrlLibJsonTransport()
         self.open_authorization_url = open_authorization_url or (
             lambda url: webbrowser.open(url, new=1)
         )
@@ -188,6 +202,13 @@ class OAuthTokenProvider:
     async def get_access_token(self) -> str:
         async with self._lock:
             tokens = await self.store.load(self.config.key)
+            if (
+                tokens
+                and self.config.expected_email
+                and tokens.get("verified_email")
+                != self.config.expected_email.casefold()
+            ):
+                tokens = None
             if tokens and self._is_access_token_valid(tokens):
                 return str(tokens["access_token"])
             if tokens and tokens.get("refresh_token"):
@@ -292,9 +313,11 @@ class OAuthTokenProvider:
             }
             if self.config.client_secret:
                 form["client_secret"] = self.config.client_secret
-            return self._normalize_tokens(
+            tokens = self._normalize_tokens(
                 await self.transport.post(self.config.token_endpoint, form)
             )
+            await self._verify_expected_account(tokens)
+            return tokens
         finally:
             server.shutdown()
             server.server_close()
@@ -336,21 +359,59 @@ class OAuthTokenProvider:
     ) -> dict[str, Any]:
         if "refresh_token" not in updated and previous.get("refresh_token"):
             updated["refresh_token"] = previous["refresh_token"]
+        if "verified_email" in previous:
+            updated["verified_email"] = previous["verified_email"]
         return updated
+
+    async def _verify_expected_account(self, tokens: dict[str, Any]) -> None:
+        expected_email = self.config.expected_email
+        userinfo_endpoint = self.config.userinfo_endpoint
+        if not expected_email or not userinfo_endpoint:
+            return
+        result = await self.identity_transport.request(
+            "GET",
+            userinfo_endpoint,
+            headers={"Authorization": f"Bearer {tokens['access_token']}"},
+        )
+        if (
+            not result
+            or not result.get("email_verified")
+            or not isinstance(result.get("email"), str)
+            or result["email"].casefold() != expected_email.casefold()
+        ):
+            raise OAuthError(
+                "Authorized Google account does not match the configured account"
+            )
+        tokens["verified_email"] = expected_email.casefold()
 
 
 def google_oauth_config(
     client_id: str,
     client_secret: str | None = None,
+    expected_email: str | None = None,
 ) -> OAuthConfig:
+    if expected_email is not None and not expected_email.strip():
+        raise ValueError("Expected Google account email cannot be empty")
+    scopes = ["https://www.googleapis.com/auth/calendar.events.owned"]
+    authorization_parameters = [
+        ("access_type", "offline"),
+        ("prompt", "consent"),
+    ]
+    userinfo_endpoint = None
+    if expected_email:
+        scopes.extend(("openid", "email"))
+        authorization_parameters.append(("login_hint", expected_email))
+        userinfo_endpoint = "https://openidconnect.googleapis.com/v1/userinfo"
     return OAuthConfig(
         key="google",
         client_id=client_id,
         client_secret=client_secret,
         authorization_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
         token_endpoint="https://oauth2.googleapis.com/token",
-        scopes=("https://www.googleapis.com/auth/calendar.events.owned",),
-        authorization_parameters=(("access_type", "offline"), ("prompt", "consent")),
+        scopes=tuple(scopes),
+        authorization_parameters=tuple(authorization_parameters),
+        expected_email=expected_email,
+        userinfo_endpoint=userinfo_endpoint,
     )
 
 

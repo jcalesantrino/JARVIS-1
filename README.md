@@ -107,6 +107,7 @@ google_tokens = OAuthTokenProvider(
     google_oauth_config(
         os.environ["GOOGLE_OAUTH_CLIENT_ID"],
         os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET") or None,
+        expected_email=os.environ["GOOGLE_ACCOUNT_EMAIL"],
     )
 )
 google_calendar = GoogleCalendarProvider(
@@ -119,4 +120,5 @@ For Outlook, use `OAuthTokenProvider(microsoft_oauth_config(client_id, tenant))`
 with `OutlookCalendarProvider`. The Google client secret may be required by the
 OAuth client configuration. Refresh tokens are stored in plaintext with
 owner-only file permissions; no OAuth credentials or account tokens belong in
-the repository.
+the repository. Setting `GOOGLE_ACCOUNT_EMAIL` adds a Google sign-in hint and
+verifies the authorized account before saving its token.

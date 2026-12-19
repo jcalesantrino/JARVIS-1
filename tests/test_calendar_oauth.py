@@ -13,6 +13,7 @@ from jarvis import (
     google_oauth_config,
     microsoft_oauth_config,
 )
+from jarvis.calendar_providers.oauth import OAuthError
 
 
 class MemoryTokenStore:
@@ -34,6 +35,24 @@ class FakeFormTransport:
     async def post(self, url: str, form: dict[str, str]) -> dict[str, Any]:
         self.calls.append((url, form))
         return self.responses.pop(0)
+
+
+class FakeIdentityTransport:
+    def __init__(self, response: dict[str, Any]) -> None:
+        self.response = response
+        self.calls: list[tuple[str, str, dict[str, str]]] = []
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        params: dict[str, str] | None = None,
+        json_body: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        self.calls.append((method, url, headers))
+        return self.response
 
 
 def test_oauth_provider_refreshes_access_token() -> None:
@@ -93,9 +112,18 @@ def test_oauth_provider_uses_pkce_authorization_flow() -> None:
             return True
 
         provider = OAuthTokenProvider(
-            google_oauth_config("client-id"),
+            google_oauth_config(
+                "client-id",
+                expected_email="owner@example.com",
+            ),
             store=store,
             transport=transport,
+            identity_transport=FakeIdentityTransport(
+                {
+                    "email": "owner@example.com",
+                    "email_verified": True,
+                }
+            ),
             open_authorization_url=open_authorization_url,
             authorization_timeout=3,
         )
@@ -106,9 +134,9 @@ def test_oauth_provider_uses_pkce_authorization_flow() -> None:
         assert form["grant_type"] == "authorization_code"
         assert form["code"] == "authorization-code"
         assert len(form["code_verifier"]) >= 43
-        assert authorization_parameters["scope"] == [
-            "https://www.googleapis.com/auth/calendar.events.owned"
-        ]
+        assert authorization_parameters["login_hint"] == ["owner@example.com"]
+        assert "openid email" in authorization_parameters["scope"][0]
+        assert store.tokens["verified_email"] == "owner@example.com"
         assert store.tokens["refresh_token"] == "refresh"
 
     asyncio.run(run())
@@ -135,6 +163,53 @@ def test_oauth_file_store_restricts_token_file_permissions() -> None:
                 directory_mode = stat.S_IMODE(config_directory.stat().st_mode)
                 assert file_mode == 0o600
                 assert directory_mode == 0o700
+
+    asyncio.run(run())
+
+
+def test_oauth_provider_rejects_the_wrong_google_account() -> None:
+    async def run() -> None:
+        store = MemoryTokenStore()
+        transport = FakeFormTransport(
+            {"access_token": "access", "expires_in": 3600, "refresh_token": "refresh"}
+        )
+
+        def open_authorization_url(url: str) -> bool:
+            parameters = parse_qs(urlsplit(url).query)
+            callback = (
+                f"{parameters['redirect_uri'][0]}?"
+                + urlencode(
+                    {
+                        "state": parameters["state"][0],
+                        "code": "authorization-code",
+                    }
+                )
+            )
+            with urlopen(callback, timeout=3) as response:
+                assert response.status == 200
+            return True
+
+        provider = OAuthTokenProvider(
+            google_oauth_config(
+                "client-id",
+                expected_email="owner@example.com",
+            ),
+            store=store,
+            transport=transport,
+            identity_transport=FakeIdentityTransport(
+                {"email": "someone-else@example.com", "email_verified": True}
+            ),
+            open_authorization_url=open_authorization_url,
+            authorization_timeout=3,
+        )
+
+        try:
+            await provider.get_access_token()
+        except OAuthError as error:
+            assert "does not match" in str(error)
+        else:
+            raise AssertionError("Expected mismatched Google account to be rejected")
+        assert store.tokens is None
 
     asyncio.run(run())
 
