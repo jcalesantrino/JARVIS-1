@@ -230,6 +230,35 @@ active; iOS may pause it when you switch apps or lock the screen. The token is
 kept in the page only. This browser version does not read the iPhone calendar
 or calculate drive ETAs.
 
+#### Deploy the location web app on Railway
+
+1. In Railway, create a project from the `jcalesantrino/JARVIS-1` GitHub
+   repository and deploy the `main` branch.
+2. Set the build command to `pip install .` and the start command to
+   `jarvis-location-server`.
+3. Add a persistent volume mounted at `/data`.
+4. Configure these service variables:
+
+   ```text
+   LOCATION_WEBHOOK_TOKEN=<random private value of at least 32 characters>
+   LOCATION_WEBHOOK_HOST=0.0.0.0
+   LOCATION_STATE_PATH=/data/location.sqlite3
+   LOCATION_TRUSTED_PROXY_TLS=true
+   ```
+
+   Use `LOCATION_TRUSTED_PROXY_TLS=true` only if Railway keeps the service port
+   private and routes all public traffic through its HTTPS proxy. Otherwise,
+   configure `LOCATION_TLS_CERTFILE` and `LOCATION_TLS_KEYFILE` for TLS on the
+   server itself. Never expose the backend HTTP port directly.
+5. Generate a public HTTPS domain and confirm `https://<domain>/health` returns
+   `{"status":"ok"}`. The web app is served at `https://<domain>/`.
+6. On iPhone, open that HTTPS address in Safari and use **Share → Add to Home
+   Screen**. Enter the same private token in the page to start foreground-only
+   location tracking.
+
+Do not put the location token in GitHub files or send it in chat. The webpage
+only updates location while open and active; iOS can pause it in the background.
+
 To start it automatically on Linux with systemd, create
 `~/.config/systemd/user/jarvis-reminders.service`:
 
