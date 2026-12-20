@@ -6,35 +6,54 @@ const startButton = document.querySelector("#start");
 const stopButton = document.querySelector("#stop");
 const statusText = document.querySelector("#status");
 const lastUpdateText = document.querySelector("#last-update");
+const signOutButton = document.querySelector("#sign-out");
 
 let watchId = null;
 let refreshTimerId = null;
 let token = "";
 let lastAttemptAt = 0;
-const tokenStorageKey = "jarvis-location-token";
+let signedIn = false;
+function showSignedIn(value) {
+  signedIn = value;
+  signOutButton.hidden = !value;
+  tokenInput.placeholder = value
+    ? "Signed in on this device"
+    : "Enter your server token";
+}
 
-function readSavedToken() {
+async function checkSession() {
   try {
-    return window.localStorage.getItem(tokenStorageKey) || "";
+    const response = await fetch("/api/session", { cache: "no-store" });
+    const result = await response.json();
+    showSignedIn(Boolean(result.signed_in));
+    if (signedIn) {
+      setStatus("Signed in on this device. Tap Start tracking.");
+    }
   } catch {
-    return "";
+    showSignedIn(false);
   }
 }
 
-function saveToken(value) {
+async function signIn(value) {
   try {
-    window.localStorage.setItem(tokenStorageKey, value);
+    const response = await fetch("/api/session", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${value}` },
+      cache: "no-store",
+    });
+    showSignedIn(response.ok);
   } catch {
-    // Storage unavailable; the token will need to be entered next time.
+    showSignedIn(false);
   }
 }
 
-function forgetToken() {
+async function signOut() {
   try {
-    window.localStorage.removeItem(tokenStorageKey);
+    await fetch("/api/logout", { method: "POST", cache: "no-store" });
   } catch {
-    // Nothing to forget.
+    // The cookie expires on its own if the request fails.
   }
+  showSignedIn(false);
 }
 
 function setStatus(message) {
@@ -63,7 +82,7 @@ async function checkServer() {
 
 async function sendLocation(position) {
   const now = Date.now();
-  if (!token || now - lastAttemptAt < updateIntervalMs) {
+  if ((!token && !signedIn) || now - lastAttemptAt < updateIntervalMs) {
     return;
   }
   lastAttemptAt = now;
@@ -77,19 +96,20 @@ async function sendLocation(position) {
   };
 
   try {
+    const headers = { "Content-Type": "application/json" };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
     const response = await fetch("/api/location", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
+      headers,
       body: JSON.stringify(payload),
       cache: "no-store",
     });
     const result = await response.json();
     if (response.status === 401) {
-      forgetToken();
-      setStatus("The token was rejected. Check it and start tracking again.");
+      await signOut();
+      setStatus("The token was rejected. Enter it again and start tracking.");
       stopTracking();
       return;
     }
@@ -134,7 +154,6 @@ function stopTracking() {
   }
   token = "";
   lastAttemptAt = 0;
-  tokenInput.value = "";
   startButton.disabled = false;
   stopButton.disabled = true;
 }
@@ -147,7 +166,7 @@ function requestCurrentLocation() {
   );
 }
 
-startButton.addEventListener("click", () => {
+startButton.addEventListener("click", async () => {
   if (!window.isSecureContext) {
     setStatus("Location tracking requires HTTPS. Open the secure server address.");
     return;
@@ -157,13 +176,21 @@ startButton.addEventListener("click", () => {
     return;
   }
   const candidate = tokenInput.value.trim();
-  if (candidate.length < 32) {
+  if (candidate) {
+    if (candidate.length < 32) {
+      setStatus("Enter the private location token (at least 32 characters).");
+      tokenInput.focus();
+      return;
+    }
+    token = candidate;
+  } else if (!signedIn) {
     setStatus("Enter the private location token (at least 32 characters).");
     tokenInput.focus();
     return;
   }
-  token = candidate;
-  saveToken(candidate);
+  if (token) {
+    await signIn(token);
+  }
   lastAttemptAt = 0;
   startButton.disabled = true;
   stopButton.disabled = false;
@@ -178,7 +205,6 @@ startButton.addEventListener("click", () => {
 
 stopButton.addEventListener("click", () => {
   stopTracking();
-  forgetToken();
   setStatus("Tracking stopped.");
 });
 
@@ -190,5 +216,11 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-tokenInput.value = readSavedToken();
+signOutButton.addEventListener("click", async () => {
+  stopTracking();
+  await signOut();
+  setStatus("Signed out on this device.");
+});
+
 void checkServer();
+void checkSession();

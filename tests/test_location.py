@@ -274,3 +274,70 @@ def test_gemini_client_sends_api_key_in_header(monkeypatch: pytest.MonkeyPatch) 
     client = GeminiClient("test-api-key")
 
     assert client.reply([{"role": "user", "text": "Hello"}]) == "Hi there."
+
+
+def test_session_cookie_signs_in_and_authorizes_location(tmp_path: Path) -> None:
+    store = SqliteLatestLocationStore(tmp_path / "location.sqlite3")
+    server = LocationWebhookServer(
+        ("127.0.0.1", 0), TOKEN, store, trusted_proxy_tls=True
+    )
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    payload = {
+        "latitude": 1.0,
+        "longitude": 2.0,
+        "accuracy_meters": 5,
+        "captured_at": "2026-01-01T00:00:00Z",
+    }
+    try:
+        with urlopen(f"{base}/api/session", timeout=2) as response:
+            assert json.loads(response.read()) == {"signed_in": False}
+
+        with pytest.raises(HTTPError) as error:
+            urlopen(Request(f"{base}/api/session", data=b"", method="POST"), timeout=2)
+        assert error.value.code == 401
+
+        login = Request(
+            f"{base}/api/session",
+            data=b"",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            method="POST",
+        )
+        with urlopen(login, timeout=2) as response:
+            cookie = response.headers["Set-Cookie"]
+        assert "HttpOnly" in cookie
+        assert "Secure" in cookie
+        assert "SameSite=Strict" in cookie
+        assert TOKEN not in cookie
+        cookie_pair = cookie.split(";", 1)[0]
+
+        session = Request(f"{base}/api/session", headers={"Cookie": cookie_pair})
+        with urlopen(session, timeout=2) as response:
+            assert json.loads(response.read()) == {"signed_in": True}
+
+        with_cookie = Request(
+            f"{base}/api/location",
+            data=json.dumps(payload).encode(),
+            headers={"Cookie": cookie_pair, "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(with_cookie, timeout=2) as response:
+            assert json.loads(response.read()) == {"stored": True}
+
+        forged = Request(
+            f"{base}/api/location",
+            data=json.dumps(payload).encode(),
+            headers={
+                "Cookie": "jarvis_session=wrong",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with pytest.raises(HTTPError) as error:
+            urlopen(forged, timeout=2)
+        assert error.value.code == 401
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
