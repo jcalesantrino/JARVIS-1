@@ -19,6 +19,7 @@ from . import (
     google_oauth_config,
 )
 from .calendar_cli import _environment
+from .calendar_providers.oauth import PasteBackAuthorization
 from .reminders import ReminderScheduler
 
 
@@ -52,6 +53,21 @@ def _create_calendar_service(values: Mapping[str, str]) -> CalendarService:
     if accounts["personal"].casefold() == accounts["secondary"].casefold():
         raise ValueError("Primary and secondary Google account emails must differ")
 
+    paste_back_enabled = values.get("JARVIS_OAUTH_PASTE_BACK", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+    def _paste_back(name: str) -> PasteBackAuthorization | None:
+        if not paste_back_enabled:
+            return None
+        variable = f"GOOGLE_{'PRIMARY' if name == 'personal' else 'SECONDARY'}_AUTH_RESPONSE"
+        return PasteBackAuthorization(
+            variable,
+            lambda: values.get(variable, ""),
+        )
+
     providers = {
         name: GoogleCalendarProvider(
             OAuthTokenProvider(
@@ -61,6 +77,7 @@ def _create_calendar_service(values: Mapping[str, str]) -> CalendarService:
                     expected_email=email,
                 ),
                 store=token_store,
+                paste_back=_paste_back(name),
             ),
             calendar_id=calendar_id,
         )

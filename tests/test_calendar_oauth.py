@@ -239,3 +239,64 @@ def test_google_oauth_tokens_are_separate_per_account() -> None:
     assert primary.key != secondary.key
     assert "personal@example.com" not in primary.key
     assert "work@example.com" not in secondary.key
+
+
+class KeyedTokenStore:
+    def __init__(self) -> None:
+        self.items: dict[str, dict[str, Any]] = {}
+
+    async def load(self, key: str) -> dict[str, Any] | None:
+        return self.items.get(key)
+
+    async def save(self, key: str, tokens: dict[str, Any]) -> None:
+        self.items[key] = tokens
+
+
+def test_paste_back_sign_in_shows_link_then_accepts_pasted_address() -> None:
+    from jarvis.calendar_providers.oauth import (
+        OAuthAuthorizationPending,
+        PasteBackAuthorization,
+    )
+
+    async def run() -> None:
+        store = KeyedTokenStore()
+        pasted = {"value": ""}
+        transport = FakeFormTransport(
+            {"access_token": "new", "expires_in": 3600, "refresh_token": "r"}
+        )
+        provider = OAuthTokenProvider(
+            google_oauth_config("client-id", "secret", "me@example.com"),
+            store=store,
+            transport=transport,
+            identity_transport=FakeIdentityTransport(
+                {"email": "me@example.com", "email_verified": True}
+            ),
+            paste_back=PasteBackAuthorization("X_RESPONSE", lambda: pasted["value"]),
+        )
+
+        try:
+            await provider.get_access_token()
+            raise AssertionError("expected pending sign-in")
+        except OAuthAuthorizationPending as error:
+            message = str(error)
+        assert "X_RESPONSE" in message
+        link = message.split("Open this link: ")[1].split(" After")[0]
+        query = parse_qs(urlsplit(link).query)
+        assert query["redirect_uri"] == ["http://localhost/"]
+        state = query["state"][0]
+
+        # A second poll reuses the same link instead of replacing it.
+        try:
+            await provider.get_access_token()
+        except OAuthAuthorizationPending as error:
+            assert link in str(error)
+
+        pasted["value"] = f"http://localhost/?state={state}&code=abc&scope=x"
+        assert await provider.get_access_token() == "new"
+        assert transport.calls[0][1]["code"] == "abc"
+        assert transport.calls[0][1]["redirect_uri"] == "http://localhost/"
+        assert store.items[next(k for k in store.items if "pending" not in k)][
+            "refresh_token"
+        ] == "r"
+
+    asyncio.run(run())

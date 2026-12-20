@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import os
 import queue
 import re
@@ -24,8 +25,30 @@ from urllib.request import Request, urlopen
 from ._http import JsonHttpTransport, UrlLibJsonTransport
 
 
+_LOGGER = logging.getLogger(__name__)
+
+PASTE_BACK_REDIRECT_URI = "http://localhost/"
+
+
 class OAuthError(RuntimeError):
     pass
+
+
+class OAuthAuthorizationPending(OAuthError):
+    """Raised while waiting for the user to paste back a Google sign-in result."""
+
+
+@dataclass(frozen=True)
+class PasteBackAuthorization:
+    """Sign-in for servers with no browser.
+
+    The provider logs a Google link. After approving it, the browser lands on a
+    page that fails to load (http://localhost/?code=...). The user copies that
+    address into the setting named by ``variable_name``.
+    """
+
+    variable_name: str
+    read_response: Callable[[], str]
 
 
 class OAuthTokenStore(Protocol):
@@ -186,8 +209,10 @@ class OAuthTokenProvider:
         identity_transport: JsonHttpTransport | None = None,
         open_authorization_url: Callable[[str], bool] | None = None,
         authorization_timeout: float = 300,
+        paste_back: PasteBackAuthorization | None = None,
     ) -> None:
         self.config = config
+        self.paste_back = paste_back
         self.store = store or FileOAuthTokenStore()
         self.transport = transport or UrlLibFormHttpTransport()
         self.identity_transport = identity_transport or UrlLibJsonTransport()
@@ -219,7 +244,10 @@ class OAuthTokenProvider:
                 )
                 return str(refreshed["access_token"])
 
-            acquired = await self._authorize()
+            if self.paste_back is not None:
+                acquired = await self._authorize_paste_back(self.paste_back)
+            else:
+                acquired = await self._authorize()
             await self.store.save(self.config.key, acquired)
             return str(acquired["access_token"])
 
@@ -230,6 +258,89 @@ class OAuthTokenProvider:
         except (KeyError, TypeError, ValueError):
             return False
         return isinstance(access_token, str) and expiry > time.time() + 60
+
+    def _authorization_url(
+        self,
+        redirect_uri: str,
+        state: str,
+        verifier: str,
+    ) -> str:
+        challenge = base64.urlsafe_b64encode(
+            hashlib.sha256(verifier.encode("ascii")).digest()
+        ).decode("ascii").rstrip("=")
+        query = {
+            "client_id": self.config.client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": " ".join(self.config.scopes),
+            "state": state,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            **dict(self.config.authorization_parameters),
+        }
+        return f"{self.config.authorization_endpoint}?{urlencode(query)}"
+
+    async def _authorize_paste_back(
+        self,
+        paste_back: PasteBackAuthorization,
+    ) -> dict[str, Any]:
+        pending_key = f"{self.config.key}-pending"
+        pending = await self.store.load(pending_key)
+        if not pending or not pending.get("state") or not pending.get("verifier"):
+            pending = {
+                "state": secrets.token_urlsafe(32),
+                "verifier": secrets.token_urlsafe(64),
+            }
+            await self.store.save(pending_key, pending)
+        state = str(pending["state"])
+        verifier = str(pending["verifier"])
+
+        pasted = paste_back.read_response().strip()
+        code = ""
+        if pasted:
+            if "code=" in pasted or "error=" in pasted:
+                parameters = parse_qs(urlsplit(pasted).query)
+                if secrets.compare_digest(
+                    parameters.get("state", [""])[0],
+                    state,
+                ):
+                    if parameters.get("error"):
+                        await self.store.save(pending_key, {})
+                        raise OAuthError("Google sign-in was not approved")
+                    code = parameters.get("code", [""])[0]
+            else:
+                code = pasted
+        if code:
+            form = {
+                "grant_type": "authorization_code",
+                "client_id": self.config.client_id,
+                "code": code,
+                "redirect_uri": PASTE_BACK_REDIRECT_URI,
+                "code_verifier": verifier,
+            }
+            if self.config.client_secret:
+                form["client_secret"] = self.config.client_secret
+            try:
+                tokens = self._normalize_tokens(
+                    await self.transport.post(self.config.token_endpoint, form)
+                )
+                await self._verify_expected_account(tokens)
+            except OAuthError:
+                await self.store.save(pending_key, {})
+                raise
+            await self.store.save(pending_key, {})
+            return tokens
+
+        link = self._authorization_url(PASTE_BACK_REDIRECT_URI, state, verifier)
+        who = self.config.expected_email or "your Google account"
+        message = (
+            f"Google sign-in needed for {who}. Open this link: {link} "
+            f"After approving, copy the full web address of the page that "
+            f"fails to load and save it as {paste_back.variable_name} "
+            f"in Variables."
+        )
+        _LOGGER.warning(message)
+        raise OAuthAuthorizationPending(message)
 
     async def _authorize(self) -> dict[str, Any]:
         state = secrets.token_urlsafe(32)
