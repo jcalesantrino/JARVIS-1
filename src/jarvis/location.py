@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Iterator, Protocol
 from urllib.parse import urlsplit
 
+from .ai import ChatMessage, ChatProvider, GeminiApiError
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -170,6 +172,7 @@ class LocationWebhookServer(ThreadingHTTPServer):
         *,
         tls_context: ssl.SSLContext | None = None,
         trusted_proxy_tls: bool = False,
+        chat_provider: ChatProvider | None = None,
     ) -> None:
         if len(token.strip()) < 32:
             raise ValueError("LOCATION_WEBHOOK_TOKEN must be at least 32 characters")
@@ -184,6 +187,7 @@ class LocationWebhookServer(ThreadingHTTPServer):
             )
         self.token = token.strip()
         self.store = store
+        self.chat_provider = chat_provider
         super().__init__(address, _LocationRequestHandler)
         if tls_context is not None:
             self.socket = tls_context.wrap_socket(self.socket, server_side=True)
@@ -218,6 +222,9 @@ class _LocationRequestHandler(BaseHTTPRequestHandler):
         self._respond(404, {"error": "Not found"})
 
     def do_POST(self) -> None:
+        if self.path == "/api/chat":
+            self._handle_chat()
+            return
         if self.path != "/api/location":
             self._respond(404, {"error": "Not found"})
             return
@@ -255,6 +262,45 @@ class _LocationRequestHandler(BaseHTTPRequestHandler):
             self._respond(500, {"error": "Could not store location update"})
             return
         self._respond(200, {"stored": stored})
+
+    def _handle_chat(self) -> None:
+        if not self._authorized():
+            self._respond(401, {"error": "Unauthorized"})
+            return
+        if self.headers.get_content_type() != "application/json":
+            self._respond(415, {"error": "Content-Type must be application/json"})
+            return
+
+        content_length = self.headers.get("Content-Length")
+        if content_length is None:
+            self._respond(411, {"error": "Content-Length is required"})
+            return
+        try:
+            length = int(content_length)
+        except ValueError:
+            self._respond(400, {"error": "Invalid Content-Length"})
+            return
+        if length < 1 or length > 8192:
+            self._respond(413, {"error": "Request body must be under 8 KB"})
+            return
+
+        try:
+            payload = json.loads(self.rfile.read(length))
+            messages = _chat_messages_from_payload(payload)
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+            self._respond(400, {"error": str(error)})
+            return
+
+        if self.server.chat_provider is None:
+            self._respond(503, {"error": "Gemini chat is not configured"})
+            return
+        try:
+            answer = self.server.chat_provider.reply(messages)
+        except GeminiApiError:
+            _LOGGER.exception("Gemini chat request failed")
+            self._respond(502, {"error": "Gemini could not answer right now"})
+            return
+        self._respond(200, {"text": answer})
 
     def log_message(self, format: str, *args: object) -> None:
         return
@@ -306,3 +352,34 @@ def _is_loopback_host(host: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def _chat_messages_from_payload(payload: object) -> list[ChatMessage]:
+    if not isinstance(payload, dict):
+        raise ValueError("Chat request must be a JSON object")
+    raw_messages = payload.get("messages")
+    if not isinstance(raw_messages, list) or not 1 <= len(raw_messages) <= 16:
+        raise ValueError("Chat request must contain 1 to 16 messages")
+
+    messages: list[ChatMessage] = []
+    previous_role: str | None = None
+    total_characters = 0
+    for raw_message in raw_messages:
+        if not isinstance(raw_message, dict):
+            raise ValueError("Each chat message must be an object")
+        role = raw_message.get("role")
+        text = raw_message.get("text")
+        if role not in {"user", "model"}:
+            raise ValueError("Chat message role must be user or model")
+        if role == previous_role:
+            raise ValueError("Chat messages must alternate between user and model")
+        if not isinstance(text, str) or not text.strip() or len(text) > 2000:
+            raise ValueError("Chat message text must contain 1 to 2000 characters")
+        total_characters += len(text)
+        if total_characters > 7000:
+            raise ValueError("Chat history must contain at most 7000 characters")
+        messages.append({"role": role, "text": text.strip()})
+        previous_role = role
+    if messages[0]["role"] != "user" or messages[-1]["role"] != "user":
+        raise ValueError("Chat history must start and end with a user message")
+    return messages

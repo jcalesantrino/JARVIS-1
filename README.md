@@ -220,6 +220,24 @@ with a Waze navigation link. The ETA may differ from Waze's own route estimate.
 This initial drive-alert flow supports calendar events with locations; JARVIS
 does not yet have a task model with destinations.
 
+### iPhone voice assistant and Gemini
+
+The iPhone app provides an in-app voice button for spoken commands and
+questions. Say "start tracking" or "stop tracking" to control location
+tracking; other speech is sent to Gemini for a reply. This microphone-based
+recognition works only while JARVIS is open and listening. Siri Shortcuts also
+provide "Start tracking with JARVIS" and "Stop tracking with JARVIS" commands.
+
+Set `GEMINI_API_KEY` on the JARVIS server (and optionally `GEMINI_MODEL`) to
+enable chat. The key stays on the server; do not put it in the iPhone app or
+repository. Chat requests use the authenticated `/api/chat` endpoint and the
+same private `LOCATION_WEBHOOK_TOKEN`. Recent conversation turns are kept in
+the app's memory and sent to Gemini for context; JARVIS does not persist chat
+history. Speech recognition and spoken replies run on the iPhone. Gemini
+receives the chat text, not the microphone audio or location. Gemini API usage
+may have separate usage limits or charges; check Google's current terms for
+your account.
+
 ### iPhone web app
 
 The location server also serves a home-screen web app at its root URL. Open the
@@ -244,8 +262,12 @@ or calculate drive ETAs.
    LOCATION_WEBHOOK_HOST=0.0.0.0
    LOCATION_STATE_PATH=/data/location.sqlite3
    LOCATION_TRUSTED_PROXY_TLS=true
+   GEMINI_API_KEY=<private Gemini API key>
+   GEMINI_MODEL=gemini-2.5-flash
    ```
 
+   Set the Gemini variables only if you want to enable chat. Keep the API key
+   in Railway's service variables; never add it to the repository or iPhone app.
    Use `LOCATION_TRUSTED_PROXY_TLS=true` only if Railway keeps the service port
    private and routes all public traffic through its HTTPS proxy. Otherwise,
    configure `LOCATION_TLS_CERTFILE` and `LOCATION_TLS_KEYFILE` for TLS on the

@@ -12,6 +12,8 @@
     <string>6.0</string>
     <key>CFBundleName</key>
     <string>$(PRODUCT_NAME)</string>
+    <key>CFBundleDisplayName</key>
+    <string>JARVIS</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -30,6 +32,10 @@
     <string>JARVIS reads upcoming calendar events with locations to estimate driving time and send departure alerts.</string>
     <key>NSCalendarsUsageDescription</key>
     <string>JARVIS reads upcoming calendar events with locations to estimate driving time and send departure alerts.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>JARVIS uses the microphone only when you tap the voice assistant button.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>JARVIS transcribes voice commands and questions while the app is open.</string>
     <key>UIBackgroundModes</key>
     <array>
         <string>location</string>

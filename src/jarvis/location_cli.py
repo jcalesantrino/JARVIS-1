@@ -6,6 +6,7 @@ import ssl
 import sys
 from pathlib import Path
 
+from .ai import GeminiClient
 from .calendar_cli import _environment
 from .location import LocationWebhookServer, SqliteLatestLocationStore
 
@@ -54,12 +55,19 @@ def main() -> None:
             )
         ).expanduser()
         store = SqliteLatestLocationStore(state_path)
+        gemini_api_key = values.get("GEMINI_API_KEY", "").strip()
+        gemini_model = values.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
         server = LocationWebhookServer(
             (host, port),
             token,
             store,
             tls_context=tls_context,
             trusted_proxy_tls=trusted_proxy_value == "true",
+            chat_provider=(
+                GeminiClient(gemini_api_key, model=gemini_model)
+                if gemini_api_key
+                else None
+            ),
         )
     except (OSError, sqlite3.Error, ValueError) as error:
         raise SystemExit(f"Could not start JARVIS location receiver: {error}") from error

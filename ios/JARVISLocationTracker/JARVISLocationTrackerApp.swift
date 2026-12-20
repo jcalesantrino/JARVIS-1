@@ -1,3 +1,4 @@
+import AppIntents
 import AVFoundation
 import Combine
 import CoreLocation
@@ -23,6 +24,8 @@ struct JARVISLocationTrackerApp: App {
 
 @MainActor
 final class LocationTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
+    static let shared = LocationTracker()
+
     @Published private(set) var isEnabled = UserDefaults.standard.bool(
         forKey: "locationTrackingEnabled"
     )
@@ -30,6 +33,9 @@ final class LocationTracker: NSObject, ObservableObject, CLLocationManagerDelega
     @Published private(set) var driveStatus = "Drive alerts are not configured."
     @Published private(set) var speakAlerts = UserDefaults.standard.object(
         forKey: "speakAlerts"
+    ) as? Bool ?? true
+    @Published private(set) var speakReplies = UserDefaults.standard.object(
+        forKey: "speakReplies"
     ) as? Bool ?? true
 
     private let manager = CLLocationManager()
@@ -74,7 +80,7 @@ final class LocationTracker: NSObject, ObservableObject, CLLocationManagerDelega
         ntfyTopic: String,
         ntfyToken: String,
         departureBufferMinutes: Int
-    ) {
+    ) -> Bool {
         let trimmedURL = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNtfyServer = ntfyServerURL.trimmingCharacters(
@@ -90,36 +96,36 @@ final class LocationTracker: NSObject, ObservableObject, CLLocationManagerDelega
               url.scheme?.lowercased() == "https",
               url.host != nil else {
             status = "Enter the HTTPS address of your JARVIS server."
-            return
+            return false
         }
         guard trimmedToken.count >= 32 else {
             status = "Enter the private location token from your server settings."
-            return
+            return false
         }
         guard let ntfyURL = URL(string: trimmedNtfyServer),
               ntfyURL.scheme?.lowercased() == "https",
               ntfyURL.host != nil else {
             driveStatus = "Enter an HTTPS ntfy server URL."
-            return
+            return false
         }
         guard !trimmedNtfyTopic.isEmpty,
               !trimmedNtfyTopic.contains("/") else {
             driveStatus = "Enter a valid ntfy topic."
-            return
+            return false
         }
         guard (0...60).contains(departureBufferMinutes) else {
             driveStatus = "Departure buffer must be between 0 and 60 minutes."
-            return
+            return false
         }
         guard KeychainToken.save(trimmedToken) else {
             status = "Could not securely save the location token on this iPhone."
-            return
+            return false
         }
         if trimmedNtfyToken.isEmpty {
             KeychainToken.delete(account: "ntfy")
         } else if !KeychainToken.save(trimmedNtfyToken, account: "ntfy") {
             driveStatus = "Could not securely save the ntfy token on this iPhone."
-            return
+            return false
         }
 
         endpoint = trimmedURL
@@ -138,6 +144,23 @@ final class LocationTracker: NSObject, ObservableObject, CLLocationManagerDelega
         UserDefaults.standard.set(true, forKey: "locationTrackingEnabled")
         isEnabled = true
         updateAuthorization()
+        return true
+    }
+
+    func startFromSavedConfiguration() -> String {
+        let previousStatus = status
+        let started = start(
+            serverURL: endpoint,
+            token: token,
+            ntfyServerURL: ntfyServerURL,
+            ntfyTopic: ntfyTopic,
+            ntfyToken: ntfyToken,
+            departureBufferMinutes: departureBufferMinutes
+        )
+        if started || status != previousStatus {
+            return status
+        }
+        return driveStatus
     }
 
     func stop() {
@@ -151,6 +174,18 @@ final class LocationTracker: NSObject, ObservableObject, CLLocationManagerDelega
     func setSpeakAlerts(_ enabled: Bool) {
         speakAlerts = enabled
         UserDefaults.standard.set(enabled, forKey: "speakAlerts")
+    }
+
+    func setSpeakReplies(_ enabled: Bool) {
+        speakReplies = enabled
+        UserDefaults.standard.set(enabled, forKey: "speakReplies")
+    }
+
+    func speakAssistantReply(_ text: String) {
+        guard speakReplies, UIApplication.shared.applicationState == .active else {
+            return
+        }
+        speechSynthesizer.speak(AVSpeechUtterance(string: text))
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -482,7 +517,9 @@ final class LocationTracker: NSObject, ObservableObject, CLLocationManagerDelega
 }
 
 struct TrackerView: View {
-    @StateObject private var tracker = LocationTracker()
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var tracker = LocationTracker.shared
+    @StateObject private var speech = SpeechRecognitionController()
     @State private var serverURL = UserDefaults.standard.string(
         forKey: "locationServerURL"
     ) ?? ""
@@ -497,6 +534,10 @@ struct TrackerView: View {
     @State private var departureBufferMinutes = UserDefaults.standard.object(
         forKey: "departureBufferMinutes"
     ) == nil ? 10 : UserDefaults.standard.integer(forKey: "departureBufferMinutes")
+    @State private var chatMessages: [ConversationMessage] = []
+    @State private var chatInput = ""
+    @State private var chatStatus = ""
+    @State private var isSendingChat = false
 
     var body: some View {
         NavigationStack {
@@ -556,8 +597,238 @@ struct TrackerView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+
+                Section("Voice assistant") {
+                    Toggle(
+                        "Speak Gemini replies",
+                        isOn: Binding(
+                            get: { tracker.speakReplies },
+                            set: { tracker.setSpeakReplies($0) }
+                        )
+                    )
+
+                    if !chatMessages.isEmpty {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 10) {
+                                ForEach(chatMessages) { message in
+                                    HStack {
+                                        if message.role == .model {
+                                            Text(message.text)
+                                                .padding(10)
+                                                .background(Color.gray.opacity(0.15))
+                                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                            Spacer(minLength: 32)
+                                        } else {
+                                            Spacer(minLength: 32)
+                                            Text(message.text)
+                                                .padding(10)
+                                                .background(Color.blue.opacity(0.15))
+                                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 220)
+                    }
+
+                    HStack(alignment: .bottom) {
+                        TextField("Ask JARVIS", text: $chatInput, axis: .vertical)
+                            .lineLimit(1...4)
+                        Button("Send") {
+                            sendChatMessage(chatInput)
+                        }
+                        .disabled(isSendingChat || chatInput.trimmingCharacters(
+                            in: .whitespacesAndNewlines
+                        ).isEmpty)
+                    }
+
+                    Button(
+                        speech.isFinishing
+                            ? "Transcribing…"
+                            : speech.isListening
+                                ? "Finish speaking"
+                                : "Speak to JARVIS"
+                    ) {
+                        if speech.isListening {
+                            speech.finish()
+                        } else {
+                            speech.start(onFinal: handleVoiceInput)
+                        }
+                    }
+                    .disabled(isSendingChat || speech.isFinishing)
+
+                    Text(chatStatus.isEmpty ? speech.status : chatStatus)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text("Say “start tracking” or “stop tracking,” or ask a question. Voice commands work while this app is open.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
             .navigationTitle("JARVIS Location")
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active, speech.isListening || speech.isFinishing {
+                    speech.stop()
+                }
+            }
+        }
+    }
+
+    private func handleVoiceInput(_ text: String) {
+        let command = text.lowercased()
+            .components(separatedBy: CharacterSet.letters.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        switch command {
+        case "start tracking", "turn tracking on", "turn on tracking",
+             "start jarvis tracking", "jarvis start tracking":
+            tracker.start(
+                serverURL: serverURL,
+                token: token,
+                ntfyServerURL: ntfyServerURL,
+                ntfyTopic: ntfyTopic,
+                ntfyToken: ntfyToken,
+                departureBufferMinutes: departureBufferMinutes
+            )
+            chatStatus = tracker.status
+            tracker.speakAssistantReply(chatStatus)
+        case "stop tracking", "turn tracking off", "turn off tracking",
+             "stop jarvis tracking", "jarvis stop tracking":
+            tracker.stop()
+            chatStatus = tracker.status
+            tracker.speakAssistantReply(chatStatus)
+        default:
+            sendChatMessage(text)
+        }
+    }
+
+    private func sendChatMessage(_ rawText: String) {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isSendingChat else { return }
+        guard text.count <= 2000 else {
+            chatStatus = "Keep each message under 2,000 characters."
+            return
+        }
+        chatInput = ""
+        chatStatus = "JARVIS is thinking…"
+        isSendingChat = true
+
+        var history = chatMessages.suffix(14).map {
+            ["role": $0.role.rawValue, "text": $0.text]
+        }
+        if history.first?["role"] == ConversationMessage.Role.model.rawValue {
+            history.removeFirst()
+        }
+        if history.last?["role"] == ConversationMessage.Role.user.rawValue {
+            history.removeLast()
+        }
+        var boundedHistory: [[String: String]] = []
+        var remainingCharacters = 5000
+        for var message in history.reversed() {
+            guard let priorText = message["text"] else { continue }
+            let boundedText = String(
+                priorText.prefix(min(priorText.count, min(2000, remainingCharacters)))
+            )
+            guard !boundedText.isEmpty else { break }
+            message["text"] = boundedText
+            boundedHistory.insert(message, at: 0)
+            remainingCharacters -= boundedText.count
+            if remainingCharacters == 0 { break }
+        }
+        if boundedHistory.first?["role"] == ConversationMessage.Role.model.rawValue {
+            boundedHistory.removeFirst()
+        }
+        history = boundedHistory
+        history.append(["role": ConversationMessage.Role.user.rawValue, "text": text])
+        chatMessages.append(ConversationMessage(role: .user, text: text))
+
+        Task {
+            defer { isSendingChat = false }
+            do {
+                let reply = try await requestGeminiReply(messages: history)
+                chatMessages.append(ConversationMessage(role: .model, text: reply))
+                chatStatus = ""
+                tracker.speakAssistantReply(reply)
+            } catch {
+                chatStatus = error.localizedDescription
+            }
+        }
+    }
+
+    private func requestGeminiReply(
+        messages: [[String: String]]
+    ) async throws -> String {
+        let trimmedURL = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let baseURL = URL(string: trimmedURL),
+              baseURL.scheme?.lowercased() == "https",
+              baseURL.host != nil,
+              let url = URL(string: trimmedURL)?.appending(path: "api/chat") else {
+            throw VoiceAssistantError.invalidServer
+        }
+        guard token.trimmingCharacters(in: .whitespacesAndNewlines).count >= 32 else {
+            throw VoiceAssistantError.invalidToken
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 35
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(
+            withJSONObject: ["messages": messages]
+        )
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw VoiceAssistantError.invalidResponse
+        }
+        let result = try? JSONDecoder().decode(GeminiChatResponse.self, from: data)
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            throw VoiceAssistantError.server(
+                result?.error ?? "Gemini request failed (HTTP \(httpResponse.statusCode))."
+            )
+        }
+        guard let text = result?.text?.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        ), !text.isEmpty else {
+            throw VoiceAssistantError.invalidResponse
+        }
+        return text
+    }
+}
+
+private struct ConversationMessage: Identifiable {
+    enum Role: String {
+        case user
+        case model
+    }
+
+    let id = UUID()
+    let role: Role
+    let text: String
+}
+
+private struct GeminiChatResponse: Decodable {
+    let text: String?
+    let error: String?
+}
+
+private enum VoiceAssistantError: LocalizedError {
+    case invalidServer
+    case invalidToken
+    case invalidResponse
+    case server(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidServer:
+            return "Set a valid HTTPS JARVIS server address first."
+        case .invalidToken:
+            return "Enter the private JARVIS server token first."
+        case .invalidResponse:
+            return "JARVIS received an invalid response from its server."
+        case .server(let message):
+            return message
         }
     }
 }
