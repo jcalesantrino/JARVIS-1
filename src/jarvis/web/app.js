@@ -11,6 +11,31 @@ let watchId = null;
 let refreshTimerId = null;
 let token = "";
 let lastAttemptAt = 0;
+const tokenStorageKey = "jarvis-location-token";
+
+function readSavedToken() {
+  try {
+    return window.localStorage.getItem(tokenStorageKey) || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveToken(value) {
+  try {
+    window.localStorage.setItem(tokenStorageKey, value);
+  } catch {
+    // Storage unavailable; the token will need to be entered next time.
+  }
+}
+
+function forgetToken() {
+  try {
+    window.localStorage.removeItem(tokenStorageKey);
+  } catch {
+    // Nothing to forget.
+  }
+}
 
 function setStatus(message) {
   statusText.textContent = message;
@@ -63,6 +88,7 @@ async function sendLocation(position) {
     });
     const result = await response.json();
     if (response.status === 401) {
+      forgetToken();
       setStatus("The token was rejected. Check it and start tracking again.");
       stopTracking();
       return;
@@ -137,6 +163,7 @@ startButton.addEventListener("click", () => {
     return;
   }
   token = candidate;
+  saveToken(candidate);
   lastAttemptAt = 0;
   startButton.disabled = true;
   stopButton.disabled = false;
@@ -151,6 +178,7 @@ startButton.addEventListener("click", () => {
 
 stopButton.addEventListener("click", () => {
   stopTracking();
+  forgetToken();
   setStatus("Tracking stopped.");
 });
 
@@ -162,4 +190,5 @@ if ("serviceWorker" in navigator) {
   });
 }
 
+tokenInput.value = readSavedToken();
 void checkServer();

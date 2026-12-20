@@ -1,6 +1,6 @@
 "use strict";
 
-const cacheName = "jarvis-tracker-v1";
+const cacheName = "jarvis-tracker-v2";
 const appShell = [
   "/",
   "/app.css",
