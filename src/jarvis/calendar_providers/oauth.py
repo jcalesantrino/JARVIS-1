@@ -8,6 +8,7 @@ import os
 import queue
 import re
 import secrets
+import sys
 import tempfile
 import threading
 import time
@@ -186,8 +187,15 @@ class OAuthTokenProvider:
         identity_transport: JsonHttpTransport | None = None,
         open_authorization_url: Callable[[str], bool] | None = None,
         authorization_timeout: float = 300,
+        pending_path: Path | None = None,
+        paste_back_response: str | None = None,
     ) -> None:
         self.config = config
+        # Headless hosts cannot open a browser. When pending_path is set, the
+        # sign-in link is printed and its state is saved there; a later run with
+        # paste_back_response set (the callback URL the user copied) completes it.
+        self.pending_path = pending_path
+        self.paste_back_response = (paste_back_response or "").strip() or None
         self.store = store or FileOAuthTokenStore()
         self.transport = transport or UrlLibFormHttpTransport()
         self.identity_transport = identity_transport or UrlLibJsonTransport()
@@ -232,6 +240,9 @@ class OAuthTokenProvider:
         return isinstance(access_token, str) and expiry > time.time() + 60
 
     async def _authorize(self) -> dict[str, Any]:
+        if self.pending_path is not None and self.paste_back_response:
+            if self.pending_path.exists():
+                return await self._complete_paste_back()
         state = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(64)
         challenge = base64.urlsafe_b64encode(
@@ -290,7 +301,19 @@ class OAuthTokenProvider:
                 f"{self.config.authorization_endpoint}?{urlencode(query)}"
             )
             if not self.open_authorization_url(authorization_url):
-                raise OAuthError("Could not open the calendar authorization page")
+                if self.pending_path is None:
+                    raise OAuthError("Could not open the calendar authorization page")
+                self._save_pending(state, verifier, redirect_uri)
+                print(
+                    f"Open this link to sign in to {self.config.key}: {authorization_url}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                raise OAuthError(
+                    "Sign-in link printed to the logs. After approving, copy the "
+                    "full localhost address into the account's AUTH_RESPONSE "
+                    "variable and redeploy."
+                )
             try:
                 response = await asyncio.wait_for(
                     asyncio.to_thread(
@@ -322,6 +345,53 @@ class OAuthTokenProvider:
             server.shutdown()
             server.server_close()
             await asyncio.to_thread(server_thread.join)
+
+    def _save_pending(self, state: str, verifier: str, redirect_uri: str) -> None:
+        assert self.pending_path is not None
+        self.pending_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        descriptor = os.open(
+            self.pending_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            json.dump(
+                {"state": state, "verifier": verifier, "redirect_uri": redirect_uri},
+                file,
+            )
+
+    async def _complete_paste_back(self) -> dict[str, Any]:
+        assert self.pending_path is not None and self.paste_back_response is not None
+        try:
+            pending = json.loads(self.pending_path.read_text(encoding="utf-8"))
+            expected_state = str(pending["state"])
+            verifier = str(pending["verifier"])
+            redirect_uri = str(pending["redirect_uri"])
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            raise OAuthError("Pending sign-in data is unreadable; sign in again") from error
+        parameters = parse_qs(urlsplit(self.paste_back_response).query)
+        if parameters.get("error"):
+            raise OAuthError("Authorization was not completed")
+        received_state = parameters.get("state", [""])[0]
+        code = parameters.get("code", [""])[0]
+        if not code or not secrets.compare_digest(received_state, expected_state):
+            raise OAuthError(
+                "Pasted sign-in address does not match the pending sign-in; "
+                "copy the newest localhost address"
+            )
+        form = {
+            "grant_type": "authorization_code",
+            "client_id": self.config.client_id,
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+        }
+        if self.config.client_secret:
+            form["client_secret"] = self.config.client_secret
+        tokens = self._normalize_tokens(
+            await self.transport.post(self.config.token_endpoint, form)
+        )
+        await self._verify_expected_account(tokens)
+        self.pending_path.unlink(missing_ok=True)
+        return tokens
 
     async def _refresh(self, refresh_token: str) -> dict[str, Any]:
         form = {
