@@ -26,9 +26,11 @@ Before using the iPhone app:
 
 1. Deploy `jarvis-location-server` behind HTTPS with persistent storage.
 2. Set `LOCATION_WEBHOOK_TOKEN` to a random secret of at least 32 characters
-   and configure `LOCATION_STATE_PATH` on the persistent volume.
-3. Enter the HTTPS server URL, location token, ntfy topic, and optional ntfy
-   token in the iPhone app.
+   and configure `LOCATION_STATE_PATH` on the persistent volume. Also set
+   `LOCATION_PHONE_PASSWORD`; the phone sends it as the bearer credential on
+   `/api/location`, and the server rejects all phone posts if it is unset.
+3. Enter the HTTPS server URL, the `LOCATION_PHONE_PASSWORD` value in the
+   credential field, ntfy topic, and optional ntfy token in the iPhone app.
 4. Enable tracking and grant Always location and full Calendar access. The
    Google calendar must also be enabled in the iPhone's Calendar app.
 

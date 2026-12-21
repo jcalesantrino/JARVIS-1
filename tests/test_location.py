@@ -15,6 +15,7 @@ from jarvis import (
 )
 
 TOKEN = "test-location-webhook-token-with-more-than-32-characters"
+PHONE_PASSWORD = "test-phone-password-that-differs-from-the-web-token"
 
 
 class FakeChatProvider:
@@ -81,7 +82,9 @@ def test_location_webhook_requires_token_and_saves_valid_update(
     tmp_path: Path,
 ) -> None:
     store = SqliteLatestLocationStore(tmp_path / "location.sqlite3")
-    server = LocationWebhookServer(("127.0.0.1", 0), TOKEN, store)
+    server = LocationWebhookServer(
+        ("127.0.0.1", 0), TOKEN, store, phone_password=PHONE_PASSWORD
+    )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     url = f"http://127.0.0.1:{server.server_address[1]}/api/location"
@@ -132,7 +135,7 @@ def test_location_webhook_requires_token_and_saves_valid_update(
             url,
             data=json.dumps(payload).encode(),
             headers={
-                "Authorization": f"Bearer {TOKEN}",
+                "Authorization": f"Bearer {PHONE_PASSWORD}",
                 "Content-Type": "application/json",
             },
             method="POST",
@@ -145,6 +148,142 @@ def test_location_webhook_requires_token_and_saves_valid_update(
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def _post_location(
+    base: str, authorization: str | None
+) -> tuple[int, dict[str, object]]:
+    headers = {"Content-Type": "application/json"}
+    if authorization is not None:
+        headers["Authorization"] = authorization
+    request = Request(
+        f"{base}/api/location",
+        data=json.dumps(
+            {
+                "latitude": 1.0,
+                "longitude": 2.0,
+                "accuracy_meters": 5,
+                "captured_at": "2026-01-01T00:00:00Z",
+            }
+        ).encode(),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=2) as response:
+            return response.status, json.loads(response.read())
+    except HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+def _serve(
+    tmp_path: Path, phone_password: str | None
+) -> tuple[LocationWebhookServer, threading.Thread, str]:
+    store = SqliteLatestLocationStore(tmp_path / "location.sqlite3")
+    server = LocationWebhookServer(
+        ("127.0.0.1", 0), TOKEN, store, phone_password=phone_password
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def _stop(server: LocationWebhookServer, thread: threading.Thread) -> None:
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=2)
+
+
+def test_phone_post_with_correct_password_is_accepted(tmp_path: Path) -> None:
+    server, thread, base = _serve(tmp_path, PHONE_PASSWORD)
+    try:
+        status, body = _post_location(base, f"Bearer {PHONE_PASSWORD}")
+        assert status == 200
+        assert body == {"stored": True}
+    finally:
+        _stop(server, thread)
+
+
+def test_phone_post_with_web_token_is_rejected(tmp_path: Path) -> None:
+    server, thread, base = _serve(tmp_path, PHONE_PASSWORD)
+    try:
+        status, _ = _post_location(base, f"Bearer {TOKEN}")
+        assert status == 401
+    finally:
+        _stop(server, thread)
+
+
+def test_phone_post_with_wrong_password_is_rejected(tmp_path: Path) -> None:
+    server, thread, base = _serve(tmp_path, PHONE_PASSWORD)
+    try:
+        assert _post_location(base, "Bearer not-the-password")[0] == 401
+        assert _post_location(base, PHONE_PASSWORD)[0] == 401
+        assert _post_location(base, None)[0] == 401
+    finally:
+        _stop(server, thread)
+
+
+@pytest.mark.parametrize("phone_password", [None, "", "   "])
+def test_phone_endpoint_fails_closed_without_password(
+    tmp_path: Path, phone_password: str | None
+) -> None:
+    server, thread, base = _serve(tmp_path, phone_password)
+    try:
+        for authorization in (
+            f"Bearer {TOKEN}",
+            f"Bearer {PHONE_PASSWORD}",
+            "Bearer ",
+            "Bearer",
+            "",
+            None,
+        ):
+            assert _post_location(base, authorization)[0] == 401
+    finally:
+        _stop(server, thread)
+
+
+def test_web_session_still_uses_token_when_phone_password_is_set(
+    tmp_path: Path,
+) -> None:
+    server, thread, base = _serve(tmp_path, PHONE_PASSWORD)
+    try:
+        wrong = Request(
+            f"{base}/api/session",
+            data=b"",
+            headers={"Authorization": f"Bearer {PHONE_PASSWORD}"},
+            method="POST",
+        )
+        with pytest.raises(HTTPError) as error:
+            urlopen(wrong, timeout=2)
+        assert error.value.code == 401
+
+        login = Request(
+            f"{base}/api/session",
+            data=b"",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            method="POST",
+        )
+        with urlopen(login, timeout=2) as response:
+            cookie_pair = response.headers["Set-Cookie"].split(";", 1)[0]
+        assert PHONE_PASSWORD not in cookie_pair
+
+        request = Request(
+            f"{base}/api/location",
+            data=json.dumps(
+                {
+                    "latitude": 1.0,
+                    "longitude": 2.0,
+                    "accuracy_meters": 5,
+                    "captured_at": "2026-01-01T00:00:00Z",
+                }
+            ).encode(),
+            headers={"Cookie": cookie_pair, "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request, timeout=2) as response:
+            assert json.loads(response.read()) == {"stored": True}
+    finally:
+        _stop(server, thread)
 
 
 def test_chat_endpoint_requires_auth_and_forwards_conversation(

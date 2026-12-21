@@ -203,8 +203,13 @@ jarvis-location-server
 ```
 
 Set `LOCATION_WEBHOOK_TOKEN` to a random secret of at least 32 characters and
-set `LOCATION_STATE_PATH` to a persistent file. For a hosted receiver, set
-`LOCATION_WEBHOOK_HOST=0.0.0.0`, attach a persistent volume for the state
+set `LOCATION_STATE_PATH` to a persistent file. The phone posts to
+`/api/location` with `Authorization: Bearer <password>`, where the password is
+the value of `LOCATION_PHONE_PASSWORD`. This is a separate credential from the
+web token: the phone endpoint rejects the token, and rejects every request if
+`LOCATION_PHONE_PASSWORD` is unset or empty. The web tracker page keeps
+signing in with `LOCATION_WEBHOOK_TOKEN` and its session cookie. For a hosted
+receiver, set `LOCATION_WEBHOOK_HOST=0.0.0.0`, attach a persistent volume for the state
 file, and use the platform's HTTPS URL in the iPhone app. The server refuses a
 non-local bind unless TLS is configured with `LOCATION_TLS_CERTFILE` and
 `LOCATION_TLS_KEYFILE`, or `LOCATION_TRUSTED_PROXY_TLS=true` explicitly
@@ -259,6 +264,7 @@ or calculate drive ETAs.
 
    ```text
    LOCATION_WEBHOOK_TOKEN=<random private value of at least 32 characters>
+   LOCATION_PHONE_PASSWORD=<private password the phone sends to /api/location>
    LOCATION_WEBHOOK_HOST=0.0.0.0
    LOCATION_STATE_PATH=/data/location.sqlite3
    LOCATION_TRUSTED_PROXY_TLS=true

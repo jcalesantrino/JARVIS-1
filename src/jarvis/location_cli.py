@@ -27,6 +27,13 @@ def main() -> None:
             "set LOCATION_WEBHOOK_TOKEN"
         )
 
+    phone_password = values.get("LOCATION_PHONE_PASSWORD", "").strip()
+    if not phone_password:
+        _LOGGER.warning(
+            "LOCATION_PHONE_PASSWORD is not set; phone location posts will be "
+            "rejected"
+        )
+
     try:
         port = int(values.get("PORT") or values.get("LOCATION_WEBHOOK_PORT", "8080"))
         if not 1 <= port <= 65535:
@@ -63,6 +70,7 @@ def main() -> None:
             store,
             tls_context=tls_context,
             trusted_proxy_tls=trusted_proxy_value == "true",
+            phone_password=phone_password,
             chat_provider=(
                 GeminiClient(gemini_api_key, model=gemini_model)
                 if gemini_api_key

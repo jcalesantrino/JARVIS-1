@@ -174,6 +174,7 @@ class LocationWebhookServer(ThreadingHTTPServer):
         tls_context: ssl.SSLContext | None = None,
         trusted_proxy_tls: bool = False,
         chat_provider: ChatProvider | None = None,
+        phone_password: str | None = None,
     ) -> None:
         if len(token.strip()) < 32:
             raise ValueError("LOCATION_WEBHOOK_TOKEN must be at least 32 characters")
@@ -191,6 +192,9 @@ class LocationWebhookServer(ThreadingHTTPServer):
         self.session_value = hmac.new(
             self.token.encode(), b"jarvis-session", "sha256"
         ).hexdigest()
+        # The phone authenticates to /api/location with this password instead
+        # of the web token. An unset or empty value rejects every phone request.
+        self.phone_password = (phone_password or "").strip()
         self.store = store
         self.chat_provider = chat_provider
         super().__init__(address, _LocationRequestHandler)
@@ -249,7 +253,7 @@ class _LocationRequestHandler(BaseHTTPRequestHandler):
         if self.path != "/api/location":
             self._respond(404, {"error": "Not found"})
             return
-        if not self._authorized():
+        if not (self._phone_authorized() or self._cookie_authorized()):
             self._respond(401, {"error": "Unauthorized"})
             return
         if self.headers.get_content_type() != "application/json":
@@ -332,6 +336,14 @@ class _LocationRequestHandler(BaseHTTPRequestHandler):
     def _bearer_authorized(self) -> bool:
         provided = self.headers.get("Authorization", "")
         expected = f"Bearer {self.server.token}"
+        return hmac.compare_digest(provided.encode(), expected.encode())
+
+    def _phone_authorized(self) -> bool:
+        password = self.server.phone_password
+        if not password:
+            return False
+        provided = self.headers.get("Authorization", "")
+        expected = f"Bearer {password}"
         return hmac.compare_digest(provided.encode(), expected.encode())
 
     def _cookie_authorized(self) -> bool:
