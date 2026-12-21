@@ -121,6 +121,25 @@ button.secondary {
   color: #f4f7f9;
 }
 
+a.button-link {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  margin-top: 14px;
+  border-radius: 10px;
+  background: #67d7c0;
+  color: #10201f;
+  font-size: 1rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+a.button-link:focus-visible {
+  outline: 3px solid #67d7c0;
+  outline-offset: 2px;
+}
+
 button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
@@ -142,4 +161,9 @@ button:disabled {
 .setup ol {
   padding-left: 22px;
   line-height: 1.65;
+}
+
+#sign-out {
+  width: 100%;
+  margin-top: 14px;
 }

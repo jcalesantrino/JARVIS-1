@@ -12,6 +12,7 @@ import ssl
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Iterator, Protocol
@@ -186,6 +187,10 @@ class LocationWebhookServer(ThreadingHTTPServer):
                 "trusted TLS-terminating proxy"
             )
         self.token = token.strip()
+        self.secure_cookies = tls_context is not None or trusted_proxy_tls
+        self.session_value = hmac.new(
+            self.token.encode(), b"jarvis-session", "sha256"
+        ).hexdigest()
         self.store = store
         self.chat_provider = chat_provider
         super().__init__(address, _LocationRequestHandler)
@@ -200,6 +205,9 @@ class _LocationRequestHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/health":
             self._respond(200, {"status": "ok"})
+            return
+        if path == "/api/session":
+            self._respond(200, {"signed_in": self._authorized()})
             return
         assets = {
             "/": ("index.html", "text/html; charset=utf-8"),
@@ -222,6 +230,19 @@ class _LocationRequestHandler(BaseHTTPRequestHandler):
         self._respond(404, {"error": "Not found"})
 
     def do_POST(self) -> None:
+        if self.path == "/api/session":
+            if not self._bearer_authorized():
+                self._respond(401, {"error": "Unauthorized"})
+                return
+            self._respond(
+                200,
+                {"signed_in": True},
+                cookie=self._session_cookie(self.server.session_value, _SESSION_SECONDS),
+            )
+            return
+        if self.path == "/api/logout":
+            self._respond(200, {"signed_in": False}, cookie=self._session_cookie("", 0))
+            return
         if self.path == "/api/chat":
             self._handle_chat()
             return
@@ -306,13 +327,49 @@ class _LocationRequestHandler(BaseHTTPRequestHandler):
         return
 
     def _authorized(self) -> bool:
+        return self._bearer_authorized() or self._cookie_authorized()
+
+    def _bearer_authorized(self) -> bool:
         provided = self.headers.get("Authorization", "")
         expected = f"Bearer {self.server.token}"
         return hmac.compare_digest(provided.encode(), expected.encode())
 
-    def _respond(self, status: int, payload: dict[str, object]) -> None:
+    def _cookie_authorized(self) -> bool:
+        jar = SimpleCookie()
+        try:
+            jar.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return False
+        morsel = jar.get(_SESSION_COOKIE)
+        if morsel is None:
+            return False
+        return hmac.compare_digest(
+            morsel.value.encode(), self.server.session_value.encode()
+        )
+
+    def _session_cookie(self, value: str, max_age: int) -> str:
+        parts = [
+            f"{_SESSION_COOKIE}={value}",
+            "Path=/",
+            f"Max-Age={max_age}",
+            "HttpOnly",
+            "SameSite=Strict",
+        ]
+        if self.server.secure_cookies:
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _respond(
+        self,
+        status: int,
+        payload: dict[str, object],
+        *,
+        cookie: str | None = None,
+    ) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -343,6 +400,10 @@ class _LocationRequestHandler(BaseHTTPRequestHandler):
         )
         self.end_headers()
         self.wfile.write(body)
+
+
+_SESSION_COOKIE = "jarvis_session"
+_SESSION_SECONDS = 365 * 24 * 60 * 60
 
 
 def _is_loopback_host(host: str) -> bool:
