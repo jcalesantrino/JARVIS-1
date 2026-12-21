@@ -52,6 +52,10 @@ def _create_calendar_service(values: Mapping[str, str]) -> CalendarService:
     if accounts["personal"].casefold() == accounts["secondary"].casefold():
         raise ValueError("Primary and secondary Google account emails must differ")
 
+    response_variables = {
+        "personal": "GOOGLE_PRIMARY_AUTH_RESPONSE",
+        "secondary": "GOOGLE_SECONDARY_AUTH_RESPONSE",
+    }
     providers = {
         name: GoogleCalendarProvider(
             OAuthTokenProvider(
@@ -61,6 +65,8 @@ def _create_calendar_service(values: Mapping[str, str]) -> CalendarService:
                     expected_email=email,
                 ),
                 store=token_store,
+                pending_path=oauth_directory / f"google-{name}.pending.json",
+                paste_back_response=values.get(response_variables[name]),
             ),
             calendar_id=calendar_id,
         )
